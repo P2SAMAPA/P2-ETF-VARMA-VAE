@@ -1,0 +1,115 @@
+{
+ "world": "persistent",
+ "n_runs": 4,
+ "true_type": "persistent move",
+ "verdicts": {
+  "Not supported": 4
+ },
+ "methods": {
+  "varma_vae": {
+   "ic_mean": 0.10057142857142856,
+   "ic_t": 8.440701174170442,
+   "net_bps": 12.416511919822863,
+   "active_share": 1.0
+  },
+  "var_vae": {
+   "ic_mean": 0.10045939849624061,
+   "ic_t": 8.448040832292241,
+   "net_bps": 12.170352557406536,
+   "active_share": 0.9995
+  },
+  "varma_raw": {
+   "ic_mean": 0.10046992481203007,
+   "ic_t": 8.429691444969674,
+   "net_bps": 12.442620173803654,
+   "active_share": 1.0
+  },
+  "roll_var": {
+   "ic_mean": 0.012956390977443607,
+   "ic_t": 1.2398914692634524,
+   "net_bps": -12.568318166338177,
+   "active_share": 1.0
+  },
+  "ar1": {
+   "ic_mean": 0.0041496240601503745,
+   "ic_t": 0.39174801158982364,
+   "net_bps": -7.768035933064779,
+   "active_share": 1.0
+  },
+  "roll_ridge": {
+   "ic_mean": 0.006811278195488725,
+   "ic_t": 0.6580066225695922,
+   "net_bps": -7.844458703602801,
+   "active_share": 1.0
+  },
+  "fixed_ridge": {
+   "ic_mean": -0.007156390977443607,
+   "ic_t": -0.7020665372280812,
+   "net_bps": -9.572274433274748,
+   "active_share": 1.0
+  },
+  "lgbm": {
+   "ic_mean": -0.004585714285714287,
+   "ic_t": -0.4122679750879503,
+   "net_bps": -12.133114602175564,
+   "active_share": 1.0
+  },
+  "momentum": {
+   "ic_mean": 0.005193984962406015,
+   "ic_t": 0.49749618970254367,
+   "net_bps": -8.343046970573479,
+   "active_share": 1.0
+  }
+ },
+ "paired": {
+  "var_vae": {
+   "d_ic": 0.00011203007518796967,
+   "mean_t": 0.0578427357218491,
+   "share_positive": 0.75
+  },
+  "roll_var": {
+   "d_ic": 0.08761503759398497,
+   "mean_t": 5.743615633400885,
+   "share_positive": 1.0
+  },
+  "ar1": {
+   "d_ic": 0.0964218045112782,
+   "mean_t": 6.715690848442448,
+   "share_positive": 1.0
+  },
+  "roll_ridge": {
+   "d_ic": 0.09376015037593986,
+   "mean_t": 5.929786069061706,
+   "share_positive": 1.0
+  },
+  "fixed_ridge": {
+   "d_ic": 0.10772781954887219,
+   "mean_t": 6.881928816556388,
+   "share_positive": 1.0
+  },
+  "lgbm": {
+   "d_ic": 0.10515714285714287,
+   "mean_t": 6.610455682505997,
+   "share_positive": 1.0
+  },
+  "momentum": {
+   "d_ic": 0.09537744360902257,
+   "mean_t": 5.984097313205831,
+   "share_positive": 1.0
+  }
+ },
+ "recovery": {
+  "a": 0.7847857624292374,
+  "b": -0.3140122964978218,
+  "psi1": 0.47077346593141556,
+  "cos": 0.9748507601190062,
+  "types": [
+   "persistent move",
+   "persistent move",
+   "persistent move",
+   "persistent move"
+  ],
+  "share_correct": 1.0
+ },
+ "seconds": 39
+}
