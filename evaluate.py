@@ -11,14 +11,14 @@ and every forecast uses only information through its day's close.
 """
 
 import numpy as np
-from scipy.stats import rankdata
+from scipy.stats import rankdata, norm
 from typing import Dict, List
 
 import config
 import model as M
 
 NF = config.N_FEAT
-LATENT = ("varma_vae", "var_vae")
+LATENT = ("varma_vae", "var_vae", "varma_raw")
 COMPETITORS = ("var_vae", "roll_var", "ar1", "roll_ridge", "fixed_ridge", "lgbm", "momentum")
 
 
@@ -125,6 +125,17 @@ def return_models(panel, days):
     return sv, sa
 
 
+def gate_today(panel: Dict, F: np.ndarray, last: int) -> bool:
+    """The performance gate for day `last` (the day after the last realized return): did the model's realized out-of-sample forecasts of the last GATE_WINDOW days beat zero?"""
+    Zr = panel["Z"]; mk = panel["zmask"] & panel["valid"]
+    imp = []
+    for s_ in range(max(0, last - config.GATE_WINDOW), last):
+        if np.abs(F[s_]).sum() > 0 and mk[s_ + 1].sum() >= config.MIN_ETFS_PER_DAY:
+            m_ = mk[s_ + 1]
+            imp.append(float((Zr[s_ + 1][m_] ** 2 - (Zr[s_ + 1][m_] - F[s_][m_]) ** 2).sum()))
+    return not (len(imp) >= config.GATE_MIN and np.mean(imp) <= 0)
+
+
 # ---------------------------------------------------------------------------
 # Walk-forward
 # ---------------------------------------------------------------------------
@@ -141,9 +152,11 @@ def run_walk_forward(panel: Dict, eval_days: int = None, steps: int = None, fit_
     starts = list(range(d0, d1, config.REFIT_DAYS))
     blocks = [list(range(b, min(b + config.REFIT_DAYS, d1))) for b in starts]
     n, E = panel["valid"].shape
-    store = {k: np.full((n, E), np.nan) for k in LATENT}
+    store = {k: np.full((n, E), np.nan) for k in ("varma_vae", "var_vae")}
+    fraw = {k: np.zeros((n, E)) for k in ("varma_vae", "var_vae")}                 # the forecasts actually issued (out of sample), in vol units
+    sdday = {k: np.full((n, E), np.nan) for k in ("varma_vae", "var_vae")}         # the predictive sd of the model that issued them
     active = {k: np.zeros(n, bool) for k in LATENT}
-    snaps = {k: [] for k in LATENT}
+    snaps = {k: [] for k in ("varma_vae", "var_vae")}
     models = {}
     for bi, (b0, days) in enumerate(zip(starts, blocks)):
         lo = max(0, b0 - config.PCA_DAYS)
@@ -152,21 +165,66 @@ def run_walk_forward(panel: Dict, eval_days: int = None, steps: int = None, fit_
         for key, ma in (("varma_vae", 1.0), ("var_vae", 0.0)):
             p, hist = M.train_es(p0, panel, b0 - 1, steps, ma, seed=b0)
             r = M.filter_panel(p, panel, ma); sd = M.pred_sd(p)
-            sc = r["yhat"] / sd[None, :]
-            store[key][days] = sc[days]
-            active[key][days] = np.abs(r["yhat"][days]).sum(axis=1) > 1e-12
+            store[key][days] = (r["yhat"] / sd[None, :])[days]
+            fraw[key][days] = r["yhat"][days]
+            sdday[key][days] = sd[None, :]
             dyn = M.dynamics(p, ma)
             snaps[key].append({"b0": int(b0), "date": str(panel["dates"][b0].date()), "a": dyn["a"].tolist(), "b": dyn["b"].tolist(), "psi1": dyn["psi1"].tolist(), "s": dyn["s"].tolist(),
                                "best_step": int(max(hist, key=lambda h: h[1])[0])})
             models[key] = (p, ma)
         if log:
             log("  block %d-%d done (best steps varma %d, var %d)" % (days[0], days[-1], snaps["varma_vae"][-1]["best_step"], snaps["var_vae"][-1]["best_step"]))
+    # the performance gate (causal): on day t, abstain if the model's REALIZED out-of-sample forecasts of the last GATE_WINDOW days did worse than zero
+    Zr = panel["Z"]; mk = (panel["zmask"] & panel["valid"])
+    gated = {}
+    for key in ("varma_vae", "var_vae"):
+        F = fraw[key]; gate = np.ones(n, bool)
+        imp = np.full(n, np.nan)                                                   # improvement over a zero forecast of the forecast made at day s (target Z[s+1])
+        for s_ in range(int(blocks[0][0]), int(blocks[-1][-1]) + 1):
+            if s_ + 1 < n and mk[s_ + 1].sum() >= config.MIN_ETFS_PER_DAY:
+                m_ = mk[s_ + 1]
+                imp[s_] = float((Zr[s_ + 1][m_] ** 2 - (Zr[s_ + 1][m_] - F[s_][m_]) ** 2).sum())
+        for t_ in range(int(blocks[0][0]), int(blocks[-1][-1]) + 1):
+            past = imp[max(0, t_ - config.GATE_WINDOW):t_]                          # forecasts made at s < t whose targets Z[s+1] (s+1 <= t) are known at t
+            past = past[np.isfinite(past)]
+            if len(past) >= config.GATE_MIN and past.mean() <= 0:
+                gate[t_] = False
+        gated[key] = gate
+        active[key] = gate & (np.abs(F).sum(axis=1) > 1e-12)
+        store[key] = np.where(gate[:, None], store[key], 0.0)
+    store["varma_raw"] = None
     allday = np.array([d for b in blocks for d in b])
     sv, sa = return_models(panel, allday)
     fr, fg = fixed_models(panel, starts, blocks, fit_lgbm=fit_lgbm)
-    scores = {"varma_vae": store["varma_vae"], "var_vae": store["var_vae"], "roll_var": sv, "ar1": sa, "roll_ridge": rolling_ridge(panel, allday), "fixed_ridge": fr, "lgbm": fg,
+    raw_sc = {k: np.full((n, E), np.nan) for k in ("varma_raw",)}
+    raw_sc["varma_raw"][allday] = (fraw["varma_vae"][allday] / M.pred_sd(models["varma_vae"][0])[None, :])
+    active["varma_raw"] = np.zeros(n, bool); active["varma_raw"][allday] = np.abs(fraw["varma_vae"][allday]).sum(axis=1) > 1e-12
+    scores = {"varma_vae": store["varma_vae"], "var_vae": store["var_vae"], "varma_raw": raw_sc["varma_raw"], "roll_var": sv, "ar1": sa, "roll_ridge": rolling_ridge(panel, allday), "fixed_ridge": fr, "lgbm": fg,
               "momentum": np.where(panel["valid"], panel["X"][:, :, 2], np.nan)}
-    return {"scores": scores, "active": active, "days": allday, "window": (d0, d1), "snapshots": snaps, "models": models}
+    return {"scores": scores, "active": active, "days": allday, "window": (d0, d1), "snapshots": snaps, "models": models, "gate": gated, "fraw": fraw, "sd": sdday}
+
+
+def crps_gauss(y, mu, sd):
+    z = (y - mu) / sd
+    return sd * (z * (2 * norm.cdf(z) - 1) + 2 * norm.pdf(z) - 1 / np.sqrt(np.pi))
+
+
+def crps_skill(panel: Dict, r: Dict) -> Dict:
+    """Probabilistic accuracy (the dimension the cited paper reports): mean CRPS of the Gaussian predictive N(yhat, sd^2) against the SAME spread with a zero mean
+    (no dynamics), on the vol-scaled next-day returns of every out-of-sample day. Skill = 1 - CRPS_model / CRPS_zero; the paired t is on the daily difference."""
+    Zr = panel["Z"]; mk = panel["zmask"] & panel["valid"]; n = Zr.shape[0]
+    out = {}
+    for key in ("varma_vae", "var_vae"):
+        F, SD = r["fraw"][key], r["sd"][key]
+        cm, c0 = [], []
+        for s_ in r["days"]:
+            if s_ + 1 < n and mk[s_ + 1].sum() >= config.MIN_ETFS_PER_DAY and np.isfinite(SD[s_]).all():
+                m_ = mk[s_ + 1]; y = Zr[s_ + 1][m_]
+                cm.append(crps_gauss(y, F[s_][m_], SD[s_][m_]).mean()); c0.append(crps_gauss(y, 0.0, SD[s_][m_]).mean())
+        if cm:
+            cm, c0 = np.array(cm), np.array(c0)
+            out[key] = {"skill": float(1 - cm.mean() / c0.mean()), "t": tstat(c0 - cm), "crps_model": float(cm.mean()), "crps_zero": float(c0.mean())}
+    return out
 
 
 def summarize(panel: Dict, r: Dict) -> Dict:
@@ -185,6 +243,7 @@ def summarize(panel: Dict, r: Dict) -> Dict:
             continue
         out["methods"][k] = {"ic_mean": float(np.nanmean(ic[mask])), "ic_t": tstat(ic[mask]), "gross_bps": float(np.nanmean(gr[mask]) * 1e4), "net_bps": float(np.nanmean(nt[mask]) * 1e4),
                              "net_t": tstat(nt[mask]), "n_days": int(np.isfinite(ic[mask]).sum()), "active_share": float(r["active"][k][mask].mean()) if k in r["active"] else 1.0}
+    out["crps"] = crps_skill(panel, r)
     out["n_days"] = out["methods"].get("varma_vae", {}).get("n_days", 0)
     comp = [k for k in COMPETITORS if k in out["methods"]]
     out["best_competitor"] = max(comp, key=lambda k: out["methods"][k]["ic_mean"]) if comp else None
@@ -210,4 +269,4 @@ def verdict(summary: Dict) -> Dict:
     return {"verdict": v, "reason": why, "best_competitor": best, "ic_mean": m["ic_mean"], "ic_t": m["ic_t"], "net_bps": m["net_bps"], "active_share": act, "vs_best": pr}
 
 
-CODE_VERSION = config.CODE_VERSION
+CODE_VERSION = "2026-12-05.1"      # a LITERAL in every module: if any file is from another release, trainer.py names it

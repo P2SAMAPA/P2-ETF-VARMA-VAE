@@ -139,13 +139,17 @@ def panel_arrays(panel, t0: int, T: int):
 
 
 def sample_batch(panel, hi: int, rng, B=config.BATCH, T=config.T_WIN):
+    """Training windows drawn with exponentially decaying weight on age (half-life RECENCY_HALF_LIFE days): after a change in the process the model
+    learns the current one instead of an average of two (with uniform sampling it abstained entirely in a world that changes halfway)."""
     lo = 70
     if hi - T <= lo:
         return None
+    starts = np.arange(lo, hi - T + 1)
+    w = np.exp(-(hi - T - starts) * np.log(2) / config.RECENCY_HALF_LIFE) if config.RECENCY_HALF_LIFE else np.ones(len(starts))
+    w = w / w.sum()
     X, M, OK = [], [], []
-    for _ in range(B):
-        t0 = int(rng.integers(lo, hi - T + 1))
-        x, m, ok = panel_arrays(panel, t0, T)
+    for t0 in rng.choice(starts, size=B, p=w):
+        x, m, ok = panel_arrays(panel, int(t0), T)
         X.append(x); M.append(m); OK.append(ok)
     d = config.D_LATENT
     EPS = rng.normal(size=(B, T, d)).astype(np.float32)
@@ -222,6 +226,20 @@ def dynamics(params, use_ma: float = 1.0):
     return {"a": a, "b": b, "psi1": a + b, "s": np.exp(np.asarray(params["log_s"]))}
 
 
+def classify(a: float, b: float) -> str:
+    """Read one latent factor's (a, b): the four behaviours the engine is meant to tell apart (descriptive thresholds from config)."""
+    psi1 = a + b
+    if abs(a) < config.WHITE_THRESHOLD and abs(b) < config.WHITE_THRESHOLD:
+        return "white noise"
+    if a > config.PERSISTENT_A:
+        return "persistent move"
+    if psi1 < -config.PSI_THRESHOLD:
+        return "shock that reverses"
+    if psi1 > config.PSI_THRESHOLD:
+        return "temporary shock (echoes then fades)"
+    return "weak / mixed"
+
+
 def save_params(p, path):
     np.savez(path, **{k: np.asarray(v) for k, v in p.items()})
 
@@ -231,4 +249,4 @@ def load_params(path):
     return {k: jnp.asarray(z[k]) for k in z.files}
 
 
-CODE_VERSION = config.CODE_VERSION
+CODE_VERSION = "2026-12-05.1"      # a LITERAL in every module: if any file is from another release, trainer.py names it

@@ -9,7 +9,7 @@ Worlds (the four cases the engine is meant to tell apart):
   transient   a = 0, b = +0.6: a temporary shock that echoes once and fades
   reversal    a = 0, b = -0.6: a shock that REVERSES the next day
   change      reversal in the first half, persistent in the second: a CHANGE in the return-generating process
-The amplitude is calibrated so that the share of each ETF's variance that is forecastable from the TRUE filter is about `target` (default 3%).
+The amplitude is calibrated PER WORLD so that the share of each ETF's variance that is forecastable from the TRUE filter is about `target` (default 3%), so every world is equally detectable in principle.
 Panels carry the real layout (Z, y, ret_next, random features X, conditions U).
 """
 
@@ -41,14 +41,21 @@ def make_world(kind: str, n: int = 1400, E: int = 20, target: float = 0.03, seed
     Wx = rng.normal(size=(E, 2)) * 0.5
     z, e = _arma(n, a, b, rng)
     ex = rng.normal(size=(n, 2))
-    # calibrate the amplitude on the persistent configuration so the factor power is comparable across worlds
-    rc = np.random.default_rng(10_000 + seed)
-    zc, ec = _arma(4000, np.full(4000, 0.9), np.zeros(4000), rc)
-    mc = np.zeros(4000); mc[1:] = 0.9 * zc[:-1] * 0 + 0.9 * zc[:-1]                # E[z_{t+1}|F_t] = 0.9 z_t for the persistent calibration
-    Pp = np.mean(w0 ** 2) * np.var(mc[1:]); P = np.mean(w0 ** 2) * np.var(zc)
-    amp2 = target * 1.0 / max(Pp - target * P, 1e-6)
-    amp = np.sqrt(amp2)
-    x = amp * (z[:, None] * w0[None, :] + ex @ Wx.T) + rng.normal(size=(n, E))
+    # calibrate the amplitude PER WORLD so the forecastable share of each ETF's variance (from the TRUE filter) is about `target`; a first version
+    # calibrated every world on the persistent configuration, which left the reversal/transient worlds ~12x less forecastable (0.25% instead of 3%)
+    def _amp(a_, b_):
+        rc = np.random.default_rng(10_000 + seed)
+        zc, ec = _arma(6000, np.full(6000, a_), np.full(6000, b_), rc)
+        mc = a_ * zc + b_ * ec                                    # E[z_{t+1} | F_t]
+        Pp = np.mean(w0 ** 2) * np.var(mc); Pz = np.mean(w0 ** 2) * np.var(zc)
+        return np.sqrt(target / max(Pp - target * Pz, 1e-6))
+    if kind == "change":
+        amp = np.where(np.arange(n) < n // 2, _amp(0.0, -0.6), _amp(0.8, 0.0))
+    elif kind == "null":
+        amp = np.full(n, _amp(0.9, 0.0))                          # same factor power as the persistent world, nothing forecastable
+    else:
+        amp = np.full(n, _amp(*PARAMS[kind]))
+    x = amp[:, None] * (z[:, None] * w0[None, :] + ex @ Wx.T) + rng.normal(size=(n, E))
     Z = np.clip(x, -config.Z_CLIP, config.Z_CLIP)
     y = Z[1:] - Z[1:].mean(axis=1, keepdims=True)
     Y = np.vstack([y, np.full((1, E), np.nan)])
@@ -62,4 +69,4 @@ def make_world(kind: str, n: int = 1400, E: int = 20, target: float = 0.03, seed
         Uc[t] = 0.97 * Uc[t - 1] + np.sqrt(1 - 0.97 ** 2) * ue[t]
     return {"name": "SIM_" + kind, "dates": pd.bdate_range("2019-01-02", periods=n), "etfs": ["E%02d" % i for i in range(E)], "X": X.astype(np.float32),
             "valid": np.ones((n, E), bool), "y": Y, "ret_next": ret_next, "have_macro": True, "U": np.clip(Uc / Uc.std(axis=0), -4, 4).astype(np.float32),
-            "Z": Z, "zmask": np.ones((n, E), bool), "true_a": a, "true_b": b, "true_w0": w0, "amp": amp, "kind": kind}
+            "Z": Z, "zmask": np.ones((n, E), bool), "true_a": a, "true_b": b, "true_w0": w0, "amp": float(np.mean(amp)), "kind": kind}
