@@ -55,10 +55,13 @@ BURN = 16                    # warm-up steps in each window that carry no loss
 BATCH = 16
 STEPS = 300                  # maximum steps per refit (early-stopped on held-out predictive likelihood)
 VAL_LEN = 126                # days before each refit held out for early stopping
-LR = 3e-3
+LR = 1e-2
 GRAD_CLIP = 1.0
 PRED_WEIGHT = 1.0            # weight of the exact one-step predictive likelihood next to the ELBO
+GATE_WINDOW = 120            # performance gate: abstain if the last GATE_WINDOW realized out-of-sample forecasts did worse than a zero forecast
+GATE_MIN = 60                # fewer realized forecasts than this: no evidence either way, no gating
 PCA_DAYS = 1500              # days used for the PCA initialization of the loadings
+RECENCY_HALF_LIFE = 400      # training windows are drawn with weight halving every 400 days of age (None = uniform)
 
 # Competitors
 ROLL_WINDOW = 60
@@ -85,4 +88,4 @@ IC_T_SUPPORTED = 1.65
 IC_T_SUGGESTIVE = 1.0
 SERIES_STEP = 3
 
-CODE_VERSION = "2026-11-28.1"
+CODE_VERSION = "2026-12-05.1"      # a LITERAL in every module: if any file is from another release, trainer.py names it

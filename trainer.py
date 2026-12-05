@@ -33,13 +33,24 @@ warnings.filterwarnings("ignore")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
 logger = logging.getLogger(__name__)
 
-CODE_VERSION = config.CODE_VERSION
+CODE_VERSION = "2026-12-05.1"
+
+# what trainer.py needs from each module; a stale file is reported by name instead of failing deep inside a run
+REQUIRED = {"config": ("GATE_WINDOW", "RECENCY_HALF_LIFE", "D_LATENT"), "model": ("classify", "train_es", "filter_panel", "dynamics", "pred_sd"),
+            "evaluate": ("gate_today", "crps_skill", "run_walk_forward", "summarize", "verdict"), "features": ("build_panel",)}
 
 
 def check_versions():
-    stale = [m.__name__ + ".py" for m in (config, FE, M, E) if getattr(m, "CODE_VERSION", None) != CODE_VERSION]
-    if stale:
-        raise RuntimeError("Files from different releases: " + ", ".join(stale) + " are not version " + CODE_VERSION + ". Replace ALL files with the latest zip.")
+    mods = {"config": config, "features": FE, "model": M, "evaluate": E}
+    problems = []
+    for name, m in mods.items():
+        if getattr(m, "CODE_VERSION", None) != CODE_VERSION:
+            problems.append("%s.py is version %s, expected %s" % (name, getattr(m, "CODE_VERSION", "unknown (very old)"), CODE_VERSION))
+        for sym in REQUIRED.get(name, ()):
+            if not hasattr(m, sym):
+                problems.append("%s.py is missing %s (an older copy)" % (name, sym))
+    if problems:
+        raise RuntimeError("Files from different releases — replace ALL files with the latest zip. " + "; ".join(problems))
 
 
 def _f(x):

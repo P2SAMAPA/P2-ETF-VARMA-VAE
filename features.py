@@ -173,4 +173,4 @@ def build_panel(prices: pd.DataFrame, macro: Optional[pd.DataFrame], tickers: Li
 
 
 
-CODE_VERSION = config.CODE_VERSION
+CODE_VERSION = "2026-12-05.1"      # a LITERAL in every module: if any file is from another release, trainer.py names it
